@@ -1,8 +1,8 @@
 # media-transcriber — 영상/음성 → 텍스트 변환기
 
 강의 녹화 등 영상·음성 파일(mp4, m4a 등)을 **타임스탬프가 붙은 문단 TXT**로 일괄 변환하는 개인 도구입니다.
-스크립트와 배치파일은 모두 자기 폴더 기준으로 동작하므로 저장소를 어느 위치에 받아도 됩니다.
-아래 설명의 `<저장소>`는 clone한 폴더를 뜻합니다.
+저장소는 원하는 위치에 둘 수 있습니다. `<저장소>`는 복제한 폴더의 경로를 뜻합니다.
+기본 설정 파일과 체크포인트는 스크립트 폴더 기준이며, 명령에 직접 입력한 상대 경로는 현재 작업 폴더 기준입니다.
 
 | 엔진 | 스크립트 | 상태 | 모델 |
 |---|---|---|---|
@@ -34,14 +34,15 @@
 |---|---|
 | OS | Windows 10/11 (스크립트·배치파일이 Windows 기준) |
 | GPU | **NVIDIA 필수** (CPU 실행 불가). bfloat16 사용 → RTX 30 시리즈 이상 권장 |
-| VRAM | 8GB 이상 권장. 기본 배치 8에서 최대 약 12.8GB 사용 (16GB 기준) |
-| 드라이버 | 최신 NVIDIA 드라이버 (CUDA 12.8 지원 필요) |
-| 디스크 | 약 15GB (Qwen 모델 6.1GB + conda 환경/torch) |
-| 기타 | Anaconda 또는 Miniconda, FFmpeg |
+| VRAM | 기본 배치 8에서 최대 약 12.8GB 사용 (RTX 5060 Ti 16GB 실측). 8GB GPU에서는 `--batch-size 2`로 시작 |
+| 드라이버 | CUDA 12.8을 지원하는 NVIDIA 드라이버 |
+| 디스크 | 약 15GB (Qwen 모델 6.1GB + Python 환경/torch) |
+| Python 환경 | conda (Anaconda 또는 Miniconda) 또는 Python 3.12의 `venv` |
+| 기타 | Git, FFmpeg |
 
 작성자 환경: RTX 5060 Ti 16GB, 드라이버 610.88, Anaconda (모든 사용자용 설치)
 
-> **RTX 50 시리즈(Blackwell)는 반드시 torch `cu128` 빌드**를 써야 합니다. cu121/cu124 빌드는 GPU를 인식하지 못합니다.
+> **RTX 50 시리즈(Blackwell)는 아래 설치 명령의 torch `cu128` 빌드**를 사용하세요. 이 프로젝트에서 동작을 확인한 조합입니다.
 
 ---
 
@@ -52,6 +53,7 @@
 ├─ run_qwen_forced_align.py   # Qwen3-ASR 전사기 (메인)
 ├─ run_qwen.bat               # conda 환경 활성화 + 전사 실행 단축
 ├─ setup_qwen.bat             # Qwen conda 환경 자동 설치
+├─ config.example.toml        # 더블클릭 실행용 설정 예시
 ├─ requirements-qwen.txt      # Qwen 직접 의존 패키지 (torch 제외)
 ├─ run_whisper.py             # Whisper 전사기 (보관)
 ├─ requirements-whisper.txt   # Whisper 직접 의존 패키지 (torch 제외)
@@ -60,10 +62,11 @@
 │   └─ whisper_env_freeze.txt # 동작 확인된 Whisper 환경 전체 스냅샷
 ├─ _eval\                     # v2 개선 시 평가 스크립트/요약
 │
-│  ↓ 아래는 git에 없음 (직접 준비)
+│  ↓ 아래는 로컬에서 준비하거나 실행 시 생성
+├─ config.toml                # 개인 설정 (선택)
 ├─ ffmpeg-<버전>_build\bin\ffmpeg.exe   # 스크립트가 자동 탐색
 ├─ whisper_env\               # Whisper용 venv
-└─ .progress\                 # 실행 중 체크포인트 (완료 시 자동 삭제)
+└─ .progress\                 # 실행 중 체크포인트 (완료한 파일의 기록은 자동 삭제)
 ```
 
 ---
@@ -72,19 +75,21 @@
 
 ### 1) 저장소 받기
 
-원하는 위치에서:
+Git이 설치된 상태에서 **명령 프롬프트(cmd)** 를 열고 원하는 위치에서 아래 명령을 실행합니다.
+공개 저장소이므로 GitHub 로그인 없이 복제할 수 있습니다.
 
 ```bat
 git clone https://github.com/sbkim-01/media-transcriber.git
 cd media-transcriber
 ```
 
-> private 레포라 clone 전에 GitHub 로그인이 필요합니다 (`gh auth login` 또는 브라우저 인증 창).
-> 폴더 이름을 바꾸고 싶으면 clone 명령 끝에 이름을 붙이면 됩니다 (예: `... media-transcriber.git ai_sound_txt`).
+> 폴더 이름을 바꾸려면 `git clone` 명령 끝에 폴더 이름을 붙이고, `cd`에도 같은 이름을 사용하세요.
 
-### 2) Anaconda 설치
+### 2) Python 환경 선택
 
-<https://www.anaconda.com/download> (또는 Miniconda).
+`setup_qwen.bat`과 `run_qwen.bat`을 쓰려면 Anaconda 또는 Miniconda가 필요합니다. 이미 설치되어 있다면 그대로 사용하세요. [Anaconda 다운로드](https://www.anaconda.com/download)
+
+Python 3.12의 `venv`만으로도 실행할 수 있습니다. 이 경우 3단계에서 FFmpeg를 준비한 뒤 [venv 설치 및 실행](#venv-설치-및-실행)으로 이동하세요.
 
 배치파일은 conda 위치를 아래 순서로 자동으로 찾습니다.
 1. `CONDA_ROOT` 환경변수
@@ -94,27 +99,28 @@ cd media-transcriber
 못 찾는다는 오류가 나면 실행 전에 직접 지정합니다.
 
 ```bat
-set CONDA_ROOT=<conda 설치 폴더>
+set "CONDA_ROOT=<conda 설치 폴더>"
 ```
 
 ### 3) FFmpeg 넣기 (설치 없음, 압축만 해제)
 
-1. <https://www.gyan.dev/ffmpeg/builds/> → `ffmpeg-release-full.zip`(또는 essentials) 다운로드
-2. 압축 푼 폴더 **통째로** 이 저장소 폴더에 넣기
+1. Gyan의 `release builds`에서 `ffmpeg-release-essentials.zip`을 받습니다. `.7z`를 풀 수 있다면 같은 빌드인 `ffmpeg-release-essentials.7z`도 사용할 수 있습니다. [Gyan의 FFmpeg Windows 빌드](https://www.gyan.dev/ffmpeg/builds/)
+2. 압축을 푼 폴더 **통째로** 이 저장소 폴더에 넣습니다.
 
 ```
-<저장소>\ffmpeg-8.0-full_build\bin\ffmpeg.exe   ← 이 구조면 자동 인식
+<저장소>\ffmpeg-<버전>-essentials_build\bin\ffmpeg.exe   ← 이 구조면 자동 인식
 ```
 
 - 스크립트는 `ffmpeg-*/bin/ffmpeg.exe` → `ffmpeg.exe`(같은 폴더) → PATH 순서로 찾습니다.
+- 이미 사용하는 full 빌드도 `ffmpeg-*/bin/ffmpeg.exe` 구조라면 그대로 쓸 수 있습니다.
 - 기존에 쓰던 빌드: `ffmpeg-2026-03-26-git-fd9f1e9c52-full_build`
 
-### 4) 환경 자동 설치
+### 4) conda 환경 자동 설치
 
 **cmd**(PowerShell 말고)에서 실행합니다.
 
 ```bat
-cd /d <저장소>
+cd /d "<저장소>"
 setup_qwen.bat
 ```
 
@@ -135,7 +141,9 @@ run_qwen.bat "D:\강의\01.mp4" --minutes 3
 
 ## 수동 설치 (Qwen)
 
-`setup_qwen.bat`이 하는 일을 직접 하려면, 시작 메뉴의 **Anaconda Prompt**를 열고 저장소 폴더에서:
+### conda 설치
+
+`setup_qwen.bat`과 같은 환경을 직접 구성하려면 Anaconda Prompt나 conda를 사용할 수 있는 터미널을 열고 저장소 폴더에서 아래 명령을 실행하세요.
 
 ```bat
 conda create -y -n qwen_asr python=3.12
@@ -149,13 +157,24 @@ pip install -r requirements-qwen.txt
 python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 ```
 
-conda 대신 venv를 써도 됩니다 (Python 3.12 설치 필요).
+### venv 설치 및 실행
+
+Python 3.12를 설치한 뒤 **명령 프롬프트(cmd)** 를 열고 저장소 폴더에서 아래 명령을 실행하세요.
 
 ```bat
 py -3.12 -m venv qwen_env
-qwen_env\Scripts\activate
-rem 이후 pip 명령은 위와 동일
+qwen_env\Scripts\activate.bat
+
+python -m pip install -U pip
+python -m pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+python -m pip install -r requirements-qwen.txt
+
+python run_qwen_forced_align.py "D:\강의\01.mp4" --minutes 3
 ```
+
+새 cmd 창에서 다시 실행할 때는 `qwen_env\Scripts\activate.bat`으로 환경을 활성화하고 마지막 `python` 명령을 실행하세요. 시험 결과는 원본 옆의 `01.test-3min.txt`에 저장됩니다.
+
+### 모델 다운로드 (선택)
 
 모델을 미리 받아 두려면 (환경 활성화 상태):
 
@@ -182,7 +201,8 @@ recursive = false             # 폴더 바로 안의 파일만 (작업완료_* �
 
 - 이미 `.txt`가 있는 파일은 건너뛰므로 새 영상이 생길 때마다 다시 더블클릭하면 됩니다.
 - 옵션만 주면 설정 폴더에 옵션을 적용합니다: `run_qwen.bat --minutes 3`
-- 다른 설정 파일: `run_qwen.bat --config D:\다른설정.toml`
+- 다른 설정 파일: `run_qwen.bat --config "D:\다른설정.toml"` (입력 경로를 생략한 경우에 적용)
+- venv에서는 환경을 활성화한 뒤 `python run_qwen_forced_align.py`를 실행하면 같은 `config.toml`을 읽습니다.
 - `config.toml`은 개인 경로가 들어가므로 git에서 제외됩니다.
 
 ### 배치파일로 경로 지정
@@ -199,17 +219,18 @@ Anaconda Prompt에서:
 
 ```bat
 conda activate qwen_asr
-python <저장소>\run_qwen_forced_align.py "D:\강의\*.mp4"
+python "<저장소>\run_qwen_forced_align.py" "D:\강의\*.mp4"
 ```
 
 - 입력: 파일, 와일드카드, 폴더 (여러 개 가능)
 - 지원 형식: mp4, m4a, mp3, wav, flac, aac, mkv, mov, webm, ogg, opus, wma, avi, m4b
-- **이미 결과 `.txt`가 있는 파일은 자동으로 건너뜁니다.** 여러 강의 폴더를 한 번에 넣고 주기적으로 돌려도 새 파일만 처리됩니다.
+- **이미 같은 이름의 결과 TXT가 있는 파일은 자동으로 건너뜁니다.** `--minutes`로 시험 실행할 때는 `.test-Nmin.txt`를 확인합니다.
 
 ### 옵션
 
 | 옵션 | 기본 | 설명 |
 |---|---|---|
+| `--config 파일` | `config.toml` | 입력 경로를 생략했을 때 읽을 설정 파일 |
 | `--minutes N` | 0 (전체) | 앞 N분만 시험 변환. 결과는 `파일명.test-Nmin.txt` |
 | `--overwrite` | 꺼짐 | 기존 `.txt`가 있어도 다시 변환 |
 | `--recursive` | 꺼짐 | 폴더 입력 시 하위 폴더까지 |
@@ -219,14 +240,14 @@ python <저장소>\run_qwen_forced_align.py "D:\강의\*.mp4"
 | `--language Korean` | 자동감지 | 언어 강제. 한/영 혼용 강의, 무음 환각 억제에는 **자동감지 권장** |
 | `--save-json` | 꺼짐 | 단어 단위 타임스탬프를 `.json`으로 함께 저장 |
 | `--chunk-seconds N` | 60 | 분할 목표 길이(10~150초). 평가 결과 60초가 균형이 가장 좋음 |
-| `--flexibility N` | 15 | 쉼 지점 탐색 허용 폭(초) |
+| `--flexibility N` | 15 | 쉼 지점 탐색 허용 폭(초). 0 이상, `--chunk-seconds`의 절반 미만 |
 | `--max-tokens N` | 4096 | 구간별 출력 토큰 상한 |
 | `--dedupe` | 꺼짐 | 30자 이상 동일 문장 연속 반복 제거 |
 
 ### 중단과 재개
 
 - `Ctrl+C`로 끊거나 오류가 나도 **같은 명령을 다시 실행하면 이어서** 처리합니다.
-- 진행 기록은 스크립트 옆 `.progress\` 폴더에 저장되고, 정상 완료되면 자동 삭제됩니다.
+- 진행 기록은 스크립트 옆 `.progress\` 폴더에 저장되며, 각 파일의 처리가 정상 완료되면 해당 기록이 자동 삭제됩니다.
 - 모델/옵션(청크 길이, 언어, context 등)이나 원본 파일이 바뀌면 체크포인트는 무시되고 처음부터 다시 합니다.
 
 ---
@@ -243,9 +264,9 @@ python <저장소>\run_qwen_forced_align.py "D:\강의\*.mp4"
 그러면 귀무가설을 기각할 수 있는지 t 통계량으로 확인해 보면 ...
 ```
 
-- 문단마다 시작 시각 `MM:SS` (1시간 넘는 파일은 `HH:MM:SS`)
-- 문단은 150~350자, 2.5초 이상 침묵이나 문장 끝에서 나눔
-- 시각은 Qwen3-ForcedAligner가 텍스트와 음성을 강제 정렬한 실제 발화 시각
+- 문단마다 시작 시각 `MM:SS` (처리한 음성이 1시간 이상이면 `HH:MM:SS`)
+- 문단은 150~350자를 기준으로 문장 끝과 2.5초 이상 쉬는 지점을 고려해 나눔
+- 시각은 Qwen3-ForcedAligner의 단어 정렬 결과를 사용하며, 정렬 정보가 없는 구간은 청크 시각으로 대체
 
 처리 흐름:
 
@@ -266,14 +287,13 @@ python <저장소>\run_qwen_forced_align.py "D:\강의\*.mp4"
 - 스크립트: `run_whisper.py` — **faster-whisper** `large-v3`, CUDA float16, beam 5, VAD on, 한국어 고정
 - 모델: `Systran/faster-whisper-large-v3` (약 2.9GB, 첫 실행 시 자동 다운로드)
 - 동작 확인 환경: Python 3.10.11 venv, `env\whisper_env_freeze.txt`
-- 출력: `<원본이름>.txt`, 한 줄에 `[MM:SS] 세그먼트` 형식
+- 출력: `<원본이름>.txt`, 한 줄에 `[MM:SS] 세그먼트` 형식 (1시간 이후의 시각은 `[HH:MM:SS]`). 같은 폴더에서 이름이 같고 확장자만 다른 파일을 함께 입력하면 각각 `<원본이름.확장자>.txt`로 저장
 
-> ⚠ **기존 `whisper_env`는 현재 실행되지 않습니다.** venv가 기반으로 쓰던 Python 3.10 설치가 PC에서 삭제되어 `No Python at ...` 오류가 납니다. 다시 쓰려면 아래 절차로 새로 만드세요.
+> 기존 `whisper_env`에서 `No Python at ...` 오류가 나면, 환경이 참조하는 Python 경로가 유효한지 확인하세요. 환경을 다시 만들 때는 기존 폴더를 다른 곳으로 옮겨 두세요.
 
 ```bat
 rem Python 3.10 설치 후 (https://www.python.org/downloads/windows/)
-cd /d <저장소>
-rmdir /s /q whisper_env
+cd /d "<저장소>"
 py -3.10 -m venv whisper_env
 whisper_env\Scripts\activate
 
@@ -287,7 +307,7 @@ python run_whisper.py "D:\강의\*.mp4"
 - FFmpeg 별도 설정 불필요 (faster-whisper는 PyAV로 디코딩)
 - `cublas64_12.dll` / `cudnn` 관련 오류가 나면 torch cu128이 같은 환경에 설치되어 있는지 확인하세요. 기존 환경은 torch와 함께 설치된 상태에서 동작했습니다.
 
-> **주의: 두 엔진의 출력 파일명이 같습니다 (`<원본이름>.txt`).** 둘 다 기존 `.txt`가 있으면 건너뛰므로, 같은 폴더에서 두 엔진을 번갈아 쓰면 나중에 실행한 쪽은 처리하지 않습니다. 비교가 필요하면 결과 파일을 다른 곳으로 옮긴 뒤 실행하세요.
+> **두 엔진의 기본 출력 파일명은 `<원본이름>.txt`입니다.** 같은 파일을 두 엔진으로 비교하려면 첫 번째 결과를 다른 곳으로 옮긴 뒤 다음 엔진을 실행하세요.
 
 ---
 
@@ -296,7 +316,7 @@ python run_whisper.py "D:\강의\*.mp4"
 | 증상 | 원인 / 조치 |
 |---|---|
 | `CUDA GPU를 사용할 수 없습니다` | torch가 CPU 빌드로 설치됨. `pip uninstall -y torch torchaudio` 후 cu128 인덱스로 재설치. 드라이버 업데이트 |
-| `FFmpeg를 못 찾았습니다` | 스크립트 폴더에 `ffmpeg-*\bin\ffmpeg.exe` 구조로 있는지 확인 |
+| `FFmpeg를 못 찾았습니다` | 스크립트 폴더의 `ffmpeg-*\bin\ffmpeg.exe`, 같은 폴더의 `ffmpeg.exe`, 또는 PATH를 확인 |
 | `[GPU 메모리 부족]`이 반복됨 | `--batch-size 2` 또는 `1`. 게임, 브라우저 영상 등 GPU를 쓰는 프로그램 종료 |
 | `activate`가 PowerShell에서 보안 오류 | cmd에서 실행하거나 `run_qwen.bat` 사용 |
 | 한글이 깨져 보임 | cmd에서 `chcp 65001` 후 실행. 배치파일은 자동으로 설정함 |
@@ -315,8 +335,8 @@ python run_whisper.py "D:\강의\*.mp4"
 - git에는 스크립트(`compare.py`, `terms.py`, `diffview.py`, `run_new.sh`, `run_old_eval.py`), 설정(`cfg*.json`), 리포트(`report_*.json`), VRAM 측정값만 있습니다.
 - 샘플 강의 미디어(`media/`, `edge/`), 전사 결과(`out_*/`, `whisper_ref/`), 체크포인트(`old_ckpt/`)는 용량과 강의 저작권 때문에 제외했습니다. 재현하려면 미디어를 직접 넣어야 합니다.
 - `run_old_eval.py`는 git에 없는 `backup_20261016_223100/`의 이전 버전 스크립트를 불러옵니다. 이전 버전은 git 이력이 아니라 로컬 백업에만 있습니다.
-- `run_new.sh`는 평가 당시 후보 스크립트(`run_qwen_forced_align.new.py`, 출력 `.qwen.txt`/`.qwen.json`) 기준입니다. 이 후보가 지금의 `run_qwen_forced_align.py`가 되었고, 현재는 출력 이름이 `.txt`/`.json`이라 그대로 다시 돌리려면 파일 이름을 맞춰야 합니다.
-- `cfg*.json`의 경로는 cfg 파일 위치 기준 상대 경로입니다 (`python compare.py cfg.json`).
+- `run_new.sh`는 평가 당시 후보 스크립트(`run_qwen_forced_align.new.py`, 출력 `.qwen.txt`/`.qwen.json`) 기준입니다. 현재 버전으로 다시 평가하려면 `run_new.sh`에서 호출 경로를 `run_qwen_forced_align.py`로 바꾸고, `run_new.sh`와 `cfg*.json`의 출력 경로를 `.txt`/`.json`에 맞춰 수정해야 합니다.
+- `cfg*.json` 안의 상대 경로는 설정 파일 위치가 기준입니다. 평가 입력과 출력 파일을 준비한 뒤 저장소 루트에서 `python _eval/compare.py _eval/cfg.json`으로 비교합니다.
 
 ---
 
@@ -331,3 +351,5 @@ python run_whisper.py "D:\강의\*.mp4"
 | 강의 미디어, 전사 결과 | 각 원본 파일 위치에 있음 |
 | `텍스트추출방법_영상_음성.txt` | 개인 메모 (실제 강의 폴더 경로 포함). 로컬에만 보관, 내용은 이 README로 대체 |
 | `backup_*`, `*.bak`, `qwen_asr_share.zip` | 로컬 수동 백업. 이후 변경은 git 이력으로 관리 |
+
+저장소 안에서 전사하면 원본 옆에 생성된 `.txt`와 `.json`이 Git에 추가될 수 있습니다. 커밋 전에 `git status`로 확인하세요.
